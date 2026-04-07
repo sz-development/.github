@@ -32,10 +32,10 @@ jobs:
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     uses: sz-development/.github/.github/workflow-templates/cd.yml@main
     with:
-      acr-name: skdevacr
+      acr-name: szdevacr
       image-name: my-app
       container-app-name: my-app
-      resource-group: sk-dev-rg
+      resource-group: sz-dev-rg
     secrets: inherit
 
   release:
