@@ -1,0 +1,85 @@
+name: Notify Teams
+
+on:
+  workflow_call:
+    inputs:
+      channel:
+        description: "Teams channel: releases, deployments, or pull-requests"
+        required: true
+        type: string
+      title:
+        description: "Notification title"
+        required: true
+        type: string
+      message:
+        description: "Notification body (markdown)"
+        required: true
+        type: string
+      status:
+        description: "Status indicator: success, failure, or info"
+        required: false
+        type: string
+        default: "info"
+    secrets:
+      TEAMS_RELEASES_WEBHOOK:
+        required: false
+      TEAMS_DEPLOYMENTS_WEBHOOK:
+        required: false
+      TEAMS_PRS_WEBHOOK:
+        required: false
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Select webhook URL
+        id: webhook
+        run: |
+          case "${{ inputs.channel }}" in
+            releases) echo "url=${{ secrets.TEAMS_RELEASES_WEBHOOK }}" >> "$GITHUB_OUTPUT" ;;
+            deployments) echo "url=${{ secrets.TEAMS_DEPLOYMENTS_WEBHOOK }}" >> "$GITHUB_OUTPUT" ;;
+            pull-requests) echo "url=${{ secrets.TEAMS_PRS_WEBHOOK }}" >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      - name: Set status emoji
+        id: status
+        run: |
+          case "${{ inputs.status }}" in
+            success) echo "emoji=✅" >> "$GITHUB_OUTPUT" ;;
+            failure) echo "emoji=❌" >> "$GITHUB_OUTPUT" ;;
+            *) echo "emoji=ℹ️" >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      - name: Post to Teams
+        if: steps.webhook.outputs.url != ''
+        run: |
+          curl -sS -X POST "${{ steps.webhook.outputs.url }}" \
+            -H "Content-Type: application/json" \
+            -d @- <<PAYLOAD
+          {
+            "type": "message",
+            "attachments": [
+              {
+                "contentType": "application/vnd.microsoft.card.adaptive",
+                "content": {
+                  "\$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+                  "type": "AdaptiveCard",
+                  "version": "1.4",
+                  "body": [
+                    {
+                      "type": "TextBlock",
+                      "text": "${{ steps.status.outputs.emoji }} ${{ inputs.title }}",
+                      "weight": "Bolder",
+                      "size": "Medium"
+                    },
+                    {
+                      "type": "TextBlock",
+                      "text": "${{ inputs.message }}",
+                      "wrap": true
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+          PAYLOAD

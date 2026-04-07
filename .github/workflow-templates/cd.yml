@@ -1,0 +1,90 @@
+name: CD
+
+on:
+  workflow_call:
+    inputs:
+      acr-name:
+        description: "Azure Container Registry name"
+        required: true
+        type: string
+      image-name:
+        description: "Container image name"
+        required: true
+        type: string
+      container-app-name:
+        description: "Azure Container App name"
+        required: true
+        type: string
+      resource-group:
+        description: "Azure resource group"
+        required: true
+        type: string
+      working-directory:
+        description: "Working directory containing Dockerfile"
+        required: false
+        type: string
+        default: "."
+    secrets:
+      AZURE_CLIENT_ID:
+        required: true
+      AZURE_TENANT_ID:
+        required: true
+      AZURE_SUBSCRIPTION_ID:
+        required: true
+      TEAMS_DEPLOYMENTS_WEBHOOK:
+        required: false
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Azure login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Login to ACR
+        run: az acr login --name ${{ inputs.acr-name }}
+
+      - name: Build and push image
+        run: |
+          IMAGE_TAG="${{ inputs.acr-name }}.azurecr.io/${{ inputs.image-name }}:${{ github.sha }}"
+          docker build -t "$IMAGE_TAG" ${{ inputs.working-directory }}
+          docker push "$IMAGE_TAG"
+          echo "IMAGE_TAG=$IMAGE_TAG" >> "$GITHUB_ENV"
+
+      - name: Deploy to Container Apps
+        run: |
+          az containerapp update \
+            --name ${{ inputs.container-app-name }} \
+            --resource-group ${{ inputs.resource-group }} \
+            --image "$IMAGE_TAG"
+
+      - name: Get deployment URL
+        id: deploy-url
+        run: |
+          FQDN=$(az containerapp show \
+            --name ${{ inputs.container-app-name }} \
+            --resource-group ${{ inputs.resource-group }} \
+            --query "properties.configuration.ingress.fqdn" -o tsv)
+          echo "url=https://$FQDN" >> "$GITHUB_OUTPUT"
+
+  notify:
+    needs: deploy
+    if: always()
+    uses: sz-development/.github/.github/workflow-templates/notify-teams.yml@main
+    with:
+      channel: deployments
+      title: "Deployment — ${{ github.repository }}"
+      message: "**Ref:** ${{ github.sha }}\n**Status:** ${{ needs.deploy.result }}\n**Run:** ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+      status: ${{ needs.deploy.result == 'success' && 'success' || 'failure' }}
+    secrets:
+      TEAMS_DEPLOYMENTS_WEBHOOK: ${{ secrets.TEAMS_DEPLOYMENTS_WEBHOOK }}

@@ -1,0 +1,58 @@
+name: Release
+
+on:
+  workflow_call:
+    secrets:
+      TEAMS_RELEASES_WEBHOOK:
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Get previous tag
+        id: prev-tag
+        run: |
+          PREV=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo "")
+          echo "tag=$PREV" >> "$GITHUB_OUTPUT"
+
+      - name: Generate changelog
+        id: changelog
+        run: |
+          if [ -n "${{ steps.prev-tag.outputs.tag }}" ]; then
+            RANGE="${{ steps.prev-tag.outputs.tag }}..HEAD"
+          else
+            RANGE="HEAD"
+          fi
+          CHANGELOG=$(git log "$RANGE" --pretty=format:"- %s (%h)" --no-merges)
+          echo "changelog<<EOF" >> "$GITHUB_OUTPUT"
+          echo "$CHANGELOG" >> "$GITHUB_OUTPUT"
+          echo "EOF" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
+          body: |
+            ## What's Changed
+            ${{ steps.changelog.outputs.changelog }}
+          generate_release_notes: true
+
+  notify:
+    needs: release
+    uses: sz-development/.github/.github/workflow-templates/notify-teams.yml@main
+    with:
+      channel: releases
+      title: "Release ${{ github.ref_name }} — ${{ github.repository }}"
+      message: "New release published.\n**Tag:** ${{ github.ref_name }}\n**Release:** ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ github.ref_name }}"
+      status: success
+    secrets:
+      TEAMS_RELEASES_WEBHOOK: ${{ secrets.TEAMS_RELEASES_WEBHOOK }}
